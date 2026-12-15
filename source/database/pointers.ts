@@ -131,6 +131,13 @@ export class Pointers {
 	}
 
 	/**
+	 * Creates the pointer targeting the database with the tag, an existing pointer is left as it is
+	 */
+	async ensure(context: DatabaseContext, cohort: Cohort, id: string | number, tag: string) {
+		await context.$$query(`INSERT INTO ${identifier(cohort.pointer)} (id, ${target}) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING`, [id, tag]);
+	}
+
+	/**
 	 * Points the pointer to the database with the tag, creates the pointer if it does not exist yet when requested
 	 */
 	async set(context: DatabaseContext, cohort: Cohort, id: string | number, tag: string, create = false) {

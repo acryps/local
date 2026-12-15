@@ -308,8 +308,8 @@ export class Database<TContext extends DatabaseContext> {
 	/**
 	 * Moves the cohort of the top level item to the database with the tag
 	 *
-	 * the cohort is replicated to the target database, replacing a fraction left there by an interrupted move
-	 * then the pointer is created or updated in the target database, the pointer is updated in the source database and the cohort is deleted from the source database
+	 * the target database gets a pointer to the source database if it has none, then the cohort is replicated to it, replacing a fraction left there by an interrupted move
+	 * only then the pointers in the target and the source database are updated to the target database, and the cohort is deleted from the source database
 	 * other databases still target the source database, their pointers are updated once they are followed
 	 * pointers referenced by the cohort which the target database does not know are copied along
 	 *
@@ -340,10 +340,14 @@ export class Database<TContext extends DatabaseContext> {
 		await targetInstance.use(async context => {
 			// an interrupted move may have left a fraction of the cohort
 			await deleteCohort(context, cohort.tables, await collectCohort(context, cohort.tables, item.id));
-			await insertCohort(context, cohort.tables, rows, pointers);
 
-			await this.pointers.set(context, cohort, item.id, target, true);
+			// the top level row references its own pointer, it has to exist before the cohort is inserted
+			// it keeps targeting the source database until the cohort is complete in the target database
+			await this.pointers.ensure(context, cohort, item.id, sourceInstance.tag);
+			await insertCohort(context, cohort.tables, rows, pointers);
 		});
+
+		await targetInstance.use(context => this.pointers.set(context, cohort, item.id, target));
 
 		await sourceInstance.use(async context => {
 			await this.pointers.set(context, cohort, item.id, target);
