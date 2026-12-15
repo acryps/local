@@ -30,6 +30,12 @@ export type CohortTable = {
 	type: Function;
 	source: string;
 	children: { table: CohortTable, column: string }[];
+
+	/**
+	 * Tables of the cohort the table references, by the name of the referencing column
+	 */
+	parents: { table: CohortTable, column: string }[];
+
 	pointerColumns: { pointer: string, column: string }[];
 };
 
@@ -69,13 +75,16 @@ export class Cohorts {
 			const tables = new Map<Function, CohortTable>();
 
 			for (let type of [description.root, ...description.members.map(member => member.type)]) {
-				tables.set(type, { type, source: meta(type).source, children: [], pointerColumns: [] });
+				tables.set(type, { type, source: meta(type).source, children: [], parents: [], pointerColumns: [] });
 				this.cohorts.set(type, cohort);
 			}
 
 			for (let member of description.members) {
 				for (let parent of member.parents) {
-					tables.get(parent.type)!.children.push({ table: tables.get(member.type)!, column: meta(member.type).columns[parent.column].name });
+					const column = meta(member.type).columns[parent.column].name;
+
+					tables.get(parent.type)!.children.push({ table: tables.get(member.type)!, column });
+					tables.get(member.type)!.parents.push({ table: tables.get(parent.type)!, column });
 				}
 			}
 
@@ -110,6 +119,25 @@ export class Cohorts {
 		const cohort = this.cohorts.get(type);
 
 		return cohort?.root == type ? cohort : undefined;
+	}
+
+	/**
+	 * Tables of cohorts referencing the pointer of the cohort, with their referencing columns
+	 */
+	referencing(cohort: Cohort) {
+		const referencing: { cohort: Cohort, table: CohortTable, column: string }[] = [];
+
+		for (let other of new Set(this.cohorts.values())) {
+			for (let table of other.tables) {
+				for (let { pointer, column } of table.pointerColumns) {
+					if (pointer == cohort.pointer) {
+						referencing.push({ cohort: other, table, column });
+					}
+				}
+			}
+		}
+
+		return referencing;
 	}
 
 	/**

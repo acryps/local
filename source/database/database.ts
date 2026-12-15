@@ -2,9 +2,9 @@ import { DatabaseContext, DbClient, DbSet, Entity, ForeignReference, PrimaryRefe
 import { MemberSet, RootSet } from '../structure';
 import { DatabaseConfiguration } from '../types/database-configuration';
 import { collectCohort, collectReferencedPointers, deleteCohort, insertCohort } from './cohort-rows';
-import { Cohort, Cohorts } from './cohorts';
+import { Cohort, CohortTable, Cohorts } from './cohorts';
 import { DatabaseInstance } from './instance';
-import { Pointers } from './pointers';
+import { identifier, Pointers } from './pointers';
 import { References } from './references';
 import { LocalQueryable, QueryScope, QueryTarget, RoutedQuery, RoutedQueryHooks, ScopedQueryable, chainMethods, localMethods, scopedMethods } from './routed-query';
 
@@ -312,6 +312,7 @@ export class Database<TContext extends DatabaseContext> {
 	 * only then the pointers in the target and the source database are updated to the target database, and the cohort is deleted from the source database
 	 * other databases still target the source database, their pointers are updated once they are followed
 	 * pointers referenced by the cohort which the target database does not know are copied along
+	 * the target database gets pointers to the cohorts referencing the moved item, like a created item gives them to the database storing the item they reference
 	 *
 	 * rows are copied as they are stored, without audits
 	 */
@@ -337,6 +338,8 @@ export class Database<TContext extends DatabaseContext> {
 			return { rows, pointers: await collectReferencedPointers(context, cohort.tables, rows) };
 		});
 
+		const referencing = await this.referencingCohorts(cohort, item.id, sourceInstance, targetInstance);
+
 		await targetInstance.use(async context => {
 			// an interrupted move may have left a fraction of the cohort
 			await deleteCohort(context, cohort.tables, await collectCohort(context, cohort.tables, item.id));
@@ -345,6 +348,10 @@ export class Database<TContext extends DatabaseContext> {
 			// it keeps targeting the source database until the cohort is complete in the target database
 			await this.pointers.ensure(context, cohort, item.id, sourceInstance.tag);
 			await insertCohort(context, cohort.tables, rows, pointers);
+
+			for (let { cohort, id, tag } of referencing) {
+				await this.pointers.set(context, cohort, id, tag, true);
+			}
 		});
 
 		await targetInstance.use(context => this.pointers.set(context, cohort, item.id, target));
@@ -521,6 +528,39 @@ export class Database<TContext extends DatabaseContext> {
 	}
 
 	/**
+	 * Cohorts referencing the pointer of the item, with the database each is stored in, except the ones stored in the excluded database
+	 *
+	 * the source database stores the item, so it knows every cohort referencing it: it stores them or has a pointer to them
+	 * a chat between an eu and a us account stored in us, the us account moves to eu, eu needs a pointer to the chat to load it
+	 *
+	 * @param excluded database which knows its own cohorts already, the target of a move
+	 */
+	private async referencingCohorts(cohort: Cohort, id: string | number, source: DatabaseInstance<DatabaseContext>, excluded: DatabaseInstance<DatabaseContext>) {
+		const referencing: { cohort: Cohort, id: string | number, tag: string }[] = [];
+
+		for (let { cohort: other, table, column } of this.cohorts.referencing(cohort)) {
+			const roots = rootIdQuery(other, table, column);
+
+			const found = await source.use(context => context.$$query(roots, [id]));
+			const remote = await Promise.all((await this.pointers.remoteTargets(other, source)).filter(({ instance }) => instance != excluded).map(async ({ instance, ids }) => ({
+				instance,
+				found: await instance.use(context => context.$$query(`SELECT id FROM (${roots}) roots WHERE id = ANY($2::${other.idType}[])`, [id, ids]))
+			})));
+
+			for (let { instance, found: rows } of [{ instance: source, found }, ...remote]) {
+				for (let [referencingId] of rows) {
+					// a cohort referencing its own pointer takes it along in the move
+					if (!(other == cohort && `${referencingId}` == `${id}`)) {
+						referencing.push({ cohort: other, id: referencingId, tag: instance.tag });
+					}
+				}
+			}
+		}
+
+		return referencing;
+	}
+
+	/**
 	 * Creates the pointer of the top level item, targeting the local database, in the databases storing the cohorts the item references through their pointers
 	 *
 	 * a chat between an eu and a us account is created in eu, the us database gets a pointer to it as well
@@ -587,6 +627,31 @@ export class Database<TContext extends DatabaseContext> {
 		}
 	}
 }
+
+/**
+ * Query of the ids of the top level rows of the cohort whose table references the pointer with the column, the pointer id is the first parameter
+ *
+ * a member table is joined through its parents up to the top level table, every path is followed
+ */
+const rootIdQuery = (cohort: Cohort, table: CohortTable, column: string) => {
+	const queries: string[] = [];
+
+	const walk = (current: CohortTable, from: string, depth: number) => {
+		if (current.type == cohort.root) {
+			queries.push(`SELECT t${depth}.id FROM ${from} WHERE t0.${identifier(column)} = $1`);
+
+			return;
+		}
+
+		for (let parent of current.parents) {
+			walk(parent.table, `${from} JOIN ${identifier(parent.table.source)} t${depth + 1} ON t${depth + 1}.id = t${depth}.${identifier(parent.column)}`, depth + 1);
+		}
+	};
+
+	walk(table, `${identifier(table.source)} t0`, 0);
+
+	return queries.join(' UNION ');
+};
 
 /**
  * Splits the arguments of an operation taking an optional pointer id before the item

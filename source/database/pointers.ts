@@ -47,12 +47,14 @@ export class Pointers {
 	}
 
 	/**
-	 * Databases storing the cohorts the local database has pointers to, except the local database
+	 * Databases storing the cohorts the origin database has pointers to, except the origin database
 	 *
 	 * stale pointers are followed, which updates them, or deletes them if their cohort has been deleted
+	 *
+	 * @param origin database the pointers are read from, the local database by default
 	 */
-	async remoteTargets(cohort: Cohort): Promise<PointerTarget[]> {
-		const pointers: [string | number, string][] = await this.local.use(context => context.$$query(`SELECT id, ${target} FROM ${identifier(cohort.pointer)} WHERE ${target} != $1`, [this.local.tag]));
+	async remoteTargets(cohort: Cohort, origin = this.local): Promise<PointerTarget[]> {
+		const pointers: [string | number, string][] = await origin.use(context => context.$$query(`SELECT id, ${target} FROM ${identifier(cohort.pointer)} WHERE ${target} != $1`, [origin.tag]));
 
 		const targets = new Map<DatabaseInstance<DatabaseContext>, (string | number)[]>();
 		const stale: [string | number, string][] = [];
@@ -68,10 +70,10 @@ export class Pointers {
 		}
 
 		for (let [id, tag] of stale) {
-			const instance = await this.follow(cohort, id, tag, this.local);
+			const instance = await this.follow(cohort, id, tag, origin);
 
-			// the cohort may have moved to the local database
-			if (instance && instance != this.local) {
+			// the cohort may have moved to the origin database
+			if (instance && instance != origin) {
 				targets.set(instance, [...targets.get(instance) ?? [], id]);
 			}
 		}
