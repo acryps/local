@@ -1,0 +1,16 @@
+{
+	"context": {
+		"outFile": "source/managed/plain.ts",
+		"connection": {}
+	},
+	"compile": {
+		"methods": [
+			"where",
+			"first",
+			"single",
+			"count",
+			"orderByAscending",
+			"orderByDescending"
+		]
+	}
+}

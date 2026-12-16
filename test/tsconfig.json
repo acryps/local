@@ -1,0 +1,17 @@
+{
+	"compilerOptions": {
+		"module": "nodenext",
+		"moduleResolution": "nodenext",
+		"target": "es2018",
+		"outDir": ".built",
+		"rootDir": "source",
+		"skipLibCheck": true,
+		"strict": false,
+		"types": [
+			"node"
+		]
+	},
+	"include": [
+		"source/**/*.ts"
+	]
+}

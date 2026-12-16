@@ -1,0 +1,39 @@
+# three locations, each its own PostgreSQL server, like a geo-distributed deployment
+# data lives in memory (tmpfs) and durability is turned off, the databases are thrown away after each run
+x-location: &location
+  image: postgres:16-alpine
+  environment:
+    POSTGRES_USER: local
+    POSTGRES_PASSWORD: local
+    POSTGRES_DB: local
+    # used by setup.sh
+    PGUSER: local
+    SCHEMA_DIRECTORY: /schema
+  volumes:
+    - ./database:/schema:ro
+    - ./database/setup.sh:/docker-entrypoint-initdb.d/setup.sh:ro
+  tmpfs:
+    - /var/lib/postgresql/data
+  command: postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+  healthcheck:
+    # the server only listens on tcp once the init scripts are done
+    test: pg_isready --host 127.0.0.1 --username local --dbname generator
+    interval: 1s
+    timeout: 3s
+    retries: 30
+
+services:
+  eu:
+    <<: *location
+    ports:
+      - 5401:5432
+
+  us:
+    <<: *location
+    ports:
+      - 5402:5432
+
+  ap:
+    <<: *location
+    ports:
+      - 5403:5432

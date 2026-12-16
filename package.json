@@ -23,7 +23,8 @@
 	},
 	"sideEffects": false,
 	"scripts": {
-		"build": "tsc"
+		"build": "tsc",
+		"test": "./test/run.sh"
 	},
 	"dependencies": {
 		"vlquery": "^9.0.0"
